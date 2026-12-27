@@ -1,0 +1,1 @@
+Personal Academy v3 — deployment-ready static PWA. See DEPLOY_GITHUB_PAGES.md. Not yet hosted; no automatic weekly content updates or cloud sync. 52-week roadmap and 9 starter lessons only.
