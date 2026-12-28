@@ -21,9 +21,9 @@ function plannedTasks(offset,ls=all()){
  })
 }
 function taskDone(t){const l=findLesson(t.lesson);if(!l)return false;if(t.kind==="chapter")return readChapters(l).includes(t.chapter);if(t.kind==="practice")return rec(l.id).practiceDone===true;return passed(l.id)}
-function taskLocked(t){const l=findLesson(t.lesson);return !l||(t.kind!=="chapter"&&!readingComplete(l))}
+function taskLocked(t){const l=findLesson(t.lesson);return !l||(!taskDone(t)&&(t.kind!=="chapter"&&!readingComplete(l)||t.kind==="test"&&!rec(l.id).practiceDone))}
 function taskTitle(t){const l=localized(findLesson(t.lesson)),w=WORDS[l.locale];return t.kind==="chapter"?w.chapter+" "+(t.chapter+1)+" — "+l.chapters[t.chapter]:t.kind==="practice"?w.practice+" — "+w.apply:w.test+" — "+w.check}
-function taskRow(t){const l=findLesson(t.lesson),done=taskDone(t),locked=taskLocked(t),step=t.kind==="chapter"?"chapter-"+t.chapter:t.kind;return '<button class="agenda-task '+(done?"task-done":"")+'" data-action="agenda-task" data-id="'+esc(t.lesson)+'" data-step="'+esc(step)+'"'+colorStyle(t.subject)+(locked?' disabled aria-disabled="true"':"")+'><span class="task-check" aria-hidden="true">'+(done?"✓":locked?"🔒":"○")+'</span><span class="task-copy"><span class="kicker">'+esc(subject(t.subject).name)+' · Week '+l.week+'</span><strong>'+esc(taskTitle(t))+'</strong><span class="muted">'+esc(localized(l).title)+' · '+(done?"Completed":locked?"Finish reading first":t.kind==="test"&&last(l.id)?"Retry to pass":"To do")+'</span></span><span class="task-minutes">'+t.minutes+'m</span></button>'}
+function taskRow(t){const l=findLesson(t.lesson),done=taskDone(t),locked=taskLocked(t),step=t.kind==="chapter"?"chapter-"+t.chapter:t.kind;return '<button class="agenda-task '+(done?"task-done":"")+'" data-action="agenda-task" data-id="'+esc(t.lesson)+'" data-step="'+esc(step)+'"'+colorStyle(t.subject)+(locked?' disabled aria-disabled="true"':"")+'><span class="task-check" aria-hidden="true">'+(done?"✓":locked?"🔒":"○")+'</span><span class="task-copy"><span class="kicker">'+esc(subject(t.subject).name)+' · Week '+l.week+'</span><strong>'+esc(taskTitle(t))+'</strong><span class="muted">'+esc(localized(l).title)+' · '+(done?"Completed":locked?(t.kind==="test"&&readingComplete(l)?"Finish practice first":"Finish reading first"):t.kind==="test"&&last(l.id)?"Retry to pass":"To do")+'</span></span><span class="task-minutes">'+t.minutes+'m</span></button>'}
 function agendaHTML(ls,date=new Date()){
  const offset=dayOffset(date),tasks=plannedTasks(offset,ls),done=tasks.filter(taskDone),minutes=tasks.reduce((a,t)=>a+t.minutes,0),completed=done.reduce((a,t)=>a+t.minutes,0),backlog=[];
  // Each planned task has one stable date; finished work never disappears from today's list.
@@ -31,14 +31,14 @@ function agendaHTML(ls,date=new Date()){
  for(let d=0;d<=maxDay;d++)for(const t of plannedTasks(d,ls))if(!taskDone(t))backlog.push(t);
  return '<div class="agenda-summary"><div><strong>'+completed+' / '+minutes+' min</strong><span class="muted">Planned time completed</span></div><div><strong>'+done.length+' / '+tasks.length+'</strong><span class="muted">Tasks completed</span></div></div>'+bar(done.length,tasks.length)+(tasks.length?'<div class="agenda-list">'+tasks.map(taskRow).join("")+'</div>':'<p class="muted">No new tasks scheduled for this date. Use the notebook to review, or recover unfinished work below.</p>')+(tasks.length&&done.length===tasks.length?'<p class="agenda-finished" role="status">✓ Daily programme completed</p>':'')+(backlog.length?'<details class="backlog"><summary>Catch up · '+backlog.length+' unfinished task'+(backlog.length===1?"":"s")+'</summary>'+backlog.map(t=>'<div class="backlog-date">'+esc(dateAt(t.day))+'</div>'+taskRow(t)).join("")+'</details>':'')+'<p class="muted agenda-foot">Time is a study allocation, not a timer. Reading and practice are confirmed by you; tests count when passed.</p>'
 }
-let notebookTab="sheets",notebookSubject="",notebookQuery="",annotationContext=null,selectionContext=null;
+let notebookTab="sheets",notebookSubject="",notebookQuery="",annotationContext=null,selectionContext=null,agendaTarget=null;
 function notebookLessons(){return [...all(),...STARTER_LESSONS].filter((l,i,a)=>a.findIndex(x=>x.id===l.id)===i)}
 function completedSheets(){return notebookLessons().flatMap(l=>readChapters(l).map(i=>({lesson:l,index:i})))}
 function sheetKey(l,i){return l.id+":"+i}
 function sheetTerms(l,i){
  const body=l.body.split(/\n\s*\n/)[i]||"",hay=normalize(body);
- const candidates=glossary().filter(t=>t.lesson===l.id||t.subject===l.subject);
- return candidates.filter(t=>[t.term,...t.aliases].some(v=>{const n=normalize(v);return n.length>=3&&hay.includes(n)})).sort((a,b)=>(a.lesson===l.id?0:1)-(b.lesson===l.id?0:1)||b.term.length-a.term.length).slice(0,5)
+ const candidates=glossary().filter(t=>t.lesson===l.id);
+ return candidates.filter(t=>[t.term,...t.aliases].some(v=>{const n=normalize(v);return n.length>=3&&new RegExp("(^|[^\\p{L}\\p{N}])"+n.replace(/[.*+?^$\x7b\x7d()|[\]\\]/g,"\\return n.length>=3&&hay.includes(n)")+"(?=$|[^\\p{L}\\p{N}])","u").test(hay)})).sort((a,b)=>(a.lesson===l.id?0:1)-(b.lesson===l.id?0:1)||b.term.length-a.term.length).slice(0,5)
 }
 function sentenceList(p,locale){try{if(typeof Intl.Segmenter==="function")return [...new Intl.Segmenter(locale,{granularity:"sentence"}).segment(p)].map(x=>x.segment.trim()).filter(Boolean)}catch{}return p.split(/(?<=[.!?])\s+(?=[A-ZÀ-ÖØ-Þ])/u).map(x=>x.trim()).filter(Boolean)}
 function sheetContent(l,i){
@@ -48,11 +48,11 @@ function sheetContent(l,i){
  const example=rest.findIndex(s=>/(?:\d.*[=≈%×÷]|for example|suppose|example:|imagine|per esempio|supponiamo|esempio:|par exemple|supposons|exemple :)/i.test(s));
  const evidence=example>=0?rest.slice(example,example+2).join(" "):"";
  const reasoning=rest.filter((s,j)=>example<0||j<example||j>example+1).slice(0,4);
- const caseText=l.week===1&&l.id.startsWith("v6-")?SHEET_CASES[l.subject]?.[i]?.[l.locale==="it"?1:l.locale==="fr"?2:0]:"";
+ const caseText=l.week===1&&l.id.startsWith("v6-")?SHEET_CASES[l.subject]?.[i]?.[l.locale==="it"?1:l.locale==="fr"?2:0]:(l.id.startsWith("v6-")?LATER_SHEET_CASES[l.subject]?.[l.week]?.[i]:"");
  return {overview:overview||text,reasoning,evidence,caseText,terms:sheetTerms(l,i)}
 }
 function sheetVisual(l,i){
- if(l.week!==1||!l.id.startsWith("v6-"))return "";
+ if(!l.id.startsWith("v6-"))return "";
  const lang=l.locale==="it"?1:l.locale==="fr"?2:0,choose=arr=>arr[lang];
  const boxes={
  "philosophy:1":[["Claim: immediate knowledge","Tesi: sapere immediato","Thèse : savoir immédiat"],["Language uses universals","Il linguaggio usa universali","Le langage utilise des universaux"],["Internal limitation","Limite interno","Limite interne"],["Knowledge is mediated","Il sapere è mediato","Le savoir est médiatisé"]],
@@ -68,10 +68,34 @@ function sheetVisual(l,i){
  "quantum:1":[["Potential energy mgh","Energia potenziale mgh","Énergie potentielle mgh"],["Fall without drag","Caduta senza resistenza","Chute sans traînée"],["Kinetic energy ½mv²","Energia cinetica ½mv²","Énergie cinétique ½mv²"]],
  "finance:2":[["Today: price ≈ 98.14","Oggi: prezzo ≈ 98,14","Aujourd'hui : prix ≈ 98,14"],["Year 1: coupon 4","Anno 1: cedola 4","Année 1 : coupon 4"],["Year 2: 104","Anno 2: 104","Année 2 : 104"]]
  };
- const rows=boxes[l.subject+":"+i];if(!rows)return "";
+ 
+ const laterBoxes={
+ "philosophy:2:1":["Body as object","Body as experienced willing","Will as metaphysical hypothesis"],
+ "philosophy:2:2":["Lack → desire","Temporary satisfaction","Renewed desire or boredom"],
+ "philosophy:2:3":["Instrumental perception","Disinterested contemplation","Temporary release from striving"],
+ "philosophy:3:1":["Novelty and immediacy","Choice and commitment","Continuity of the self"],
+ "philosophy:3:3":["Finitude / infinitude","Possibility / necessity","Self relating to itself"],
+ "philosophy:4:2":["M: money advanced","C: labour-power + means of production","Production and sale","M′: money plus surplus"],
+ "history:2:0":["Spinning innovation","Weaving bottleneck","Mechanised weaving"],
+ "history:3:0":["1776 · US independence","1787 · US Constitution","1789 · French Revolution"],
+ "history:3:2":["1814–15 · Vienna settlement","Balance of power / legitimacy","Concert consultation"],
+ "history:4:3":["Transport and telegraph","Trade / migration / capital flows","Uneven integration and constraints"],
+ "art:2:4":["Observe individual strokes","Step back: combined colour","Interpret perceptual effect"],
+ "art:3:0":["Cézanne · structure","Van Gogh · expression","Gauguin · symbolism","Seurat · colour system"],
+ "art:4:2":["Analytical · interlocking facets","Synthetic · collage and signs"],
+ "math:2:2":["x + y = 10","x − y = 4","2x = 14 → x = 7","y = 3"],
+ "math:3:3":["1.05^t = 2","t ln(1.05) = ln(2)","t ≈ 14.21"],
+ "statistics:2:2":["10,000 products","200 true cases → 160 flags","9,800 non-cases → 980 flags","Posterior = 160 / 1,140"],
+ "statistics:4:2":["Draw uniform U","Map U to demand","Compute profit","Average simulated profits"],
+ "quantum:2:2":["Photon energy hν","Subtract work function Φ","Kmax = hν − Φ"],
+ "quantum:3:2":["n = 4: −0.85 eV","Transition energy = 2.55 eV","n = 2: −3.4 eV"],
+ "finance:4:1":["Match up and down payoffs","Δ = payoff difference / stock difference","Solve cash B","Price = ΔS₀ + B"]
+ };
+ const rows=l.week===1?boxes[l.subject+":"+i]:laterBoxes[l.subject+":"+l.week+":"+i]?.map(x=>[x,x,x]);if(!rows)return "";
+
  const title=choose(["Concept map / worked steps","Mappa concettuale / passaggi","Carte conceptuelle / étapes"]);
  // Parallel categories are not a causal chain; omit arrows for the classification diagram.
- const parallel=l.subject==="history"&&i===0||l.subject==="philosophy"&&i===3;
+ const parallel=l.week===1&&(l.subject==="history"&&i===0||l.subject==="philosophy"&&i===3)||l.subject==="art"&&l.week===3&&i===0||l.subject==="art"&&l.week===4&&i===2||l.subject==="philosophy"&&l.week===3&&i===3;
  const h=rows.length*48+16;
  return '<figure class="learning-figure sheet-diagram"><svg viewBox="0 0 360 '+h+'" role="img" aria-label="'+esc(title)+'" xmlns="http://www.w3.org/2000/svg">'+rows.map((row,j)=>{const y=8+j*48;return '<rect x="12" y="'+y+'" width="336" height="34" rx="4" fill="'+(j===rows.length-1?"#e8eee6":"#f4eadc")+'" stroke="#b6a48e"/><text x="180" y="'+(y+21)+'" text-anchor="middle" font-size="12" fill="#27231d">'+esc(choose(row))+'</text>'+(!parallel&&j<rows.length-1?'<path d="M180 '+(y+34)+'v12m-4 -5 4 5 4 -5" fill="none" stroke="#8e5039"/>':"")}).join("")+'</svg><figcaption>'+esc(title)+'</figcaption></figure>'
 }
@@ -119,11 +143,11 @@ function openSelection(){captureSelection();const ctx=selectionContext;if(!ctx||
 function saveAnnotation(text){const c=annotationContext;if(!c||!String(text).trim())return false;const n={id:c.existing||"note-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,9),lesson:c.lesson,chapter:c.chapter,quote:c.quote,text:String(text).trim().slice(0,20000),date:new Date().toISOString(),locale:c.locale,anchor:c.anchor||""};state.annotations=[n,...state.annotations.filter(x=>x.id!==n.id)];save();closeAnnotation();if(route.page==="library")library();else{const el=$("#selection-hint");if(el)el.textContent="✓ Saved to your notebook."}return true}
 function noteSource(n){navigate("lesson",n.lesson,"chapter-"+n.chapter);const l=findLesson(n.lesson);if(l&&localized(l).locale===n.locale&&n.anchor){const el=document.getElementById?.(n.anchor);if(el){el.classList.add("note-highlight");el.scrollIntoView?.({block:"center"})}}}
 function notebookAction(action,id,b){
- if(action==="agenda-task"){navigate("lesson",id,b.dataset.step);return true}
- if(action==="practice-done"){const l=findLesson(id);if(l&&readingComplete(l)){updateRecord(id,{practiceDone:true});navigate("lesson",id,"test")}return true}
+ if(action==="agenda-task"){agendaTarget={lesson:id,step:b.dataset.step};navigate("lesson",id,b.dataset.step);return true}
+ if(action==="practice-done"){const l=findLesson(id);if(l&&readingComplete(l)){updateRecord(id,{practiceDone:true});if(agendaTarget?.lesson===id&&agendaTarget.step==="practice"){agendaTarget=null;navigate("home")}else navigate("lesson",id,"test")}return true}
  if(action==="notebook-tab"){notebookTab=id==="notes"?"notes":"sheets";notebookSubject="";library();return true}
  if(action==="notebook-subject"){notebookSubject=id||"";libraryResults(notebookQuery);return true}
- if(action==="notebook-back"){navigate("library");return true}
+ if(action==="notebook-back"){navigate("library");return true}if(action==="agenda-home"){agendaTarget=null;navigate("home");return true}
  if(action==="open-sheet"){navigate("library",id,"sheet-"+Number(b.dataset.chapter));return true}
  if(action==="annotate-word"){openWord(b);return true}
  if(action==="annotate-selection"){openSelection();return true}
