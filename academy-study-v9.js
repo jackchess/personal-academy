@@ -9,7 +9,7 @@ function cleanStudyTime(x){
   if(Object.keys(day).length)out[date]=day;
  }return out
 }
-function studySubject(){
+function studySubject(){if($("#settings-drawer")?.open)return null;
  if(route.page==="lesson"&&(/^(chapter-\d+|practice|test)$/.test(route.step)))return findLesson(route.id)?.subject||null;
  if(route.page==="library"&&/^sheet-\d+$/.test(route.step))return findLesson(route.id)?.subject||null;
  if(route.page==="dictionary"&&dictReturn?.page==="lesson")return findLesson(dictReturn.id)?.subject||null;
@@ -22,8 +22,9 @@ function flushStudy(now=studyNow()){
  if(!studyStarted)return;
  const elapsed=Math.max(0,Math.min(now-studyTick,15000)),eligible=Math.max(0,Math.min(elapsed,studyLastActivity+STUDY_IDLE_MS-studyTick));
  if(studyCurrent&&studyVisible&&eligible>0){
-  const day=state.studyTime[studyDate]??(state.studyTime[studyDate]={});
-  day[studyCurrent]=(day[studyCurrent]||0)+eligible;save();
+  const currentDate=localDate(new Date()),add=(date,ms)=>{if(ms<=0)return;const day=state.studyTime[date]??(state.studyTime[date]={});day[studyCurrent]=(day[studyCurrent]||0)+ms};
+  if(currentDate!==studyDate){const d=new Date(),midnight=new Date(d.getFullYear(),d.getMonth(),d.getDate()),after=Math.max(0,Math.min(eligible,d-midnight));add(studyDate,eligible-after);add(currentDate,after)}else add(studyDate,eligible);
+  save();
  }
  studyTick=now;studyDate=localDate(new Date())
 }
@@ -58,7 +59,7 @@ function reminderBanner(date=new Date()){
 }
 function reminderSettings(){
  const support=typeof Notification!=="undefined",permission=support?Notification.permission:"unsupported";
- return '<button class="back" data-action="drawer-menu">← Settings</button><p class="muted">At 8:00 PM local time, remind me if today’s agenda is incomplete.</p><label class="language-option"><input type="checkbox" id="reminder-toggle" '+(state.remindersEnabled?"checked":"")+'> Daily reminder</label><p class="muted">In-app reminders work when Personal Academy is open. Device notifications require permission and can only be triggered while the app is running. Closed-app scheduled notifications are not supported by this static site.</p>'+ (support?btn(permission==="granted"?"Device notifications enabled":permission==="denied"?"Permission blocked in device settings":"Allow device notifications","reminder-permission","","secondary"):'<p class="muted">Device notifications are unavailable in this browser.</p>')
+ return '<button class="back" data-action="drawer-menu">← Settings</button><p class="muted">At 8:00 PM local time, remind me if today’s agenda is incomplete.</p><label class="language-option"><input type="checkbox" id="reminder-toggle" '+(state.remindersEnabled?"checked":"")+'> Daily reminder</label><p class="muted">In-app reminders work when Personal Academy is open. Device notifications require permission and can only be triggered while the app is running. Closed-app scheduled notifications are not supported by this static site.</p>'+ (support?(permission==="default"?btn("Allow device notifications","reminder-permission","","secondary"):'<p class="muted">'+(permission==="granted"?"Device notifications enabled.":"Permission blocked in device settings.")+'</p>'):'<p class="muted">Device notifications are unavailable in this browser.</p>')
 }
 async function requestReminderPermission(){
  if(typeof Notification==="undefined")return;
