@@ -1,0 +1,134 @@
+
+/* Personal notebook and stable daily agenda. No external API or personal-data upload. */
+const NB_LANG={
+en:{overview:"Core explanation",details:"Mechanism and reasoning",case:"Worked application & recall",evidence:"Example from the reading",terms:"Key vocabulary",recall:"Active recall",recallText:"Close the sheet. Explain the central idea in your own words, reconstruct the example or argument, and identify one limitation or common mistake. Reopen to check.",source:"Open original chapter",empty:"Your notebook grows when you mark a chapter as read.",sheet:"Study sheet",derived:"Structured from the completed reading",note:"Add a note",select:"Select a phrase in the text, then tap Add note to selection.",save:"Save note",lookup:"Look up definition",close:"Close",practiceDone:"Mark practice complete",practiceFinished:"Practice completed"},
+it:{overview:"Spiegazione centrale",details:"Meccanismo e ragionamento",case:"Applicazione svolta e ripasso",evidence:"Esempio dalla lettura",terms:"Lessico chiave",recall:"Ripasso attivo",recallText:"Chiudi lo schema. Spiega l'idea centrale con parole tue, ricostruisci l'esempio o l'argomento e individua un limite o errore comune. Riapri per controllare.",source:"Apri il capitolo originale",empty:"Il quaderno cresce quando segni un capitolo come letto.",sheet:"Schema didattico",derived:"Strutturato a partire dalla lettura completata",note:"Aggiungi una nota",select:"Seleziona una frase nel testo, poi premi Aggiungi nota alla selezione.",save:"Salva nota",lookup:"Cerca definizione",close:"Chiudi",practiceDone:"Segna esercizio completato",practiceFinished:"Esercizio completato"},
+fr:{overview:"Explication centrale",details:"Mécanisme et raisonnement",case:"Application corrigée et révision",evidence:"Exemple de la lecture",terms:"Vocabulaire clé",recall:"Rappel actif",recallText:"Fermez la fiche. Expliquez l'idée centrale avec vos propres mots, reconstruisez l'exemple ou l'argument et identifiez une limite ou erreur fréquente. Rouvrez pour vérifier.",source:"Ouvrir le chapitre original",empty:"Le carnet grandit lorsque vous marquez un chapitre comme lu.",sheet:"Fiche pédagogique",derived:"Structurée à partir de la lecture terminée",note:"Ajouter une note",select:"Sélectionnez une phrase du texte, puis appuyez sur Ajouter une note à la sélection.",save:"Enregistrer la note",lookup:"Chercher la définition",close:"Fermer",practiceDone:"Marquer l'exercice terminé",practiceFinished:"Exercice terminé"}
+};
+function cleanAnnotations(x){return Array.isArray(x)?x.filter(n=>n&&typeof n.id==="string"&&typeof n.lesson==="string"&&Number.isInteger(n.chapter)&&n.chapter>=0&&typeof n.quote==="string"&&typeof n.text==="string").map(n=>({id:n.id.slice(0,100),lesson:n.lesson,chapter:n.chapter,quote:n.quote.slice(0,1000),text:n.text.slice(0,20000),date:typeof n.date==="string"?n.date:"",locale:["en","it","fr"].includes(n.locale)?n.locale:"en",anchor:typeof n.anchor==="string"?n.anchor.slice(0,80):""})).slice(0,3000):[]}
+function dayOffset(date){return Math.floor((Date.parse(localDate(date))-Date.parse(state.courseStart))/86400000)}
+function dateAt(offset){const d=new Date(state.courseStart+"T12:00:00");d.setDate(d.getDate()+offset);return localDate(d)}
+function lessonTasks(l){return [...Array.from({length:chapterCount(l)},(_,i)=>({lesson:l.id,subject:l.subject,kind:"chapter",chapter:i,key:l.id+":chapter:"+i})),{lesson:l.id,subject:l.subject,kind:"practice",key:l.id+":practice"},{lesson:l.id,subject:l.subject,kind:"test",key:l.id+":test"}]}
+function plannedTasks(offset,ls=all()){
+ if(offset<0)return [];
+ const week=Math.floor(offset/7)+1,day=offset%7;
+ return WEEK_PLAN[day].flatMap(([id,minutes])=>{
+ const lessons=ls.filter(l=>l.week===week&&l.subject===id),tasks=lessons.flatMap(lessonTasks);
+ if(!tasks.length)return [];
+ const total=weeklyMinutes(id),before=WEEK_PLAN.slice(0,day).flat().filter(x=>x[0]===id).reduce((a,x)=>a+x[1],0);
+ const start=Math.round(tasks.length*before/total),end=Math.round(tasks.length*(before+minutes)/total),slice=tasks.slice(start,end);
+ return slice.map((t,i)=>({...t,day:offset,minutes:Math.floor(minutes/slice.length)+(i<minutes%slice.length?1:0)}))
+ })
+}
+function taskDone(t){const l=findLesson(t.lesson);if(!l)return false;if(t.kind==="chapter")return readChapters(l).includes(t.chapter);if(t.kind==="practice")return rec(l.id).practiceDone===true;return passed(l.id)}
+function taskLocked(t){const l=findLesson(t.lesson);return !l||(t.kind!=="chapter"&&!readingComplete(l))}
+function taskTitle(t){const l=localized(findLesson(t.lesson)),w=WORDS[l.locale];return t.kind==="chapter"?w.chapter+" "+(t.chapter+1)+" — "+l.chapters[t.chapter]:t.kind==="practice"?w.practice+" — "+w.apply:w.test+" — "+w.check}
+function taskRow(t){const l=findLesson(t.lesson),done=taskDone(t),locked=taskLocked(t),step=t.kind==="chapter"?"chapter-"+t.chapter:t.kind;return '<button class="agenda-task '+(done?"task-done":"")+'" data-action="agenda-task" data-id="'+esc(t.lesson)+'" data-step="'+esc(step)+'"'+colorStyle(t.subject)+(locked?' disabled aria-disabled="true"':"")+'><span class="task-check" aria-hidden="true">'+(done?"✓":locked?"🔒":"○")+'</span><span class="task-copy"><span class="kicker">'+esc(subject(t.subject).name)+' · Week '+l.week+'</span><strong>'+esc(taskTitle(t))+'</strong><span class="muted">'+esc(localized(l).title)+' · '+(done?"Completed":locked?"Finish reading first":t.kind==="test"&&last(l.id)?"Retry to pass":"To do")+'</span></span><span class="task-minutes">'+t.minutes+'m</span></button>'}
+function agendaHTML(ls,date=new Date()){
+ const offset=dayOffset(date),tasks=plannedTasks(offset,ls),done=tasks.filter(taskDone),minutes=tasks.reduce((a,t)=>a+t.minutes,0),completed=done.reduce((a,t)=>a+t.minutes,0),backlog=[];
+ // Each planned task has one stable date; finished work never disappears from today's list.
+ const maxDay=Math.min(offset-1,Math.max(0,...ls.map(l=>l.week))*7-1);
+ for(let d=0;d<=maxDay;d++)for(const t of plannedTasks(d,ls))if(!taskDone(t))backlog.push(t);
+ return '<div class="agenda-summary"><div><strong>'+completed+' / '+minutes+' min</strong><span class="muted">Planned time completed</span></div><div><strong>'+done.length+' / '+tasks.length+'</strong><span class="muted">Tasks completed</span></div></div>'+bar(done.length,tasks.length)+(tasks.length?'<div class="agenda-list">'+tasks.map(taskRow).join("")+'</div>':'<p class="muted">No new tasks scheduled for this date. Use the notebook to review, or recover unfinished work below.</p>')+(tasks.length&&done.length===tasks.length?'<p class="agenda-finished" role="status">✓ Daily programme completed</p>':'')+(backlog.length?'<details class="backlog"><summary>Catch up · '+backlog.length+' unfinished task'+(backlog.length===1?"":"s")+'</summary>'+backlog.map(t=>'<div class="backlog-date">'+esc(dateAt(t.day))+'</div>'+taskRow(t)).join("")+'</details>':'')+'<p class="muted agenda-foot">Time is a study allocation, not a timer. Reading and practice are confirmed by you; tests count when passed.</p>'
+}
+let notebookTab="sheets",notebookSubject="",notebookQuery="",annotationContext=null,selectionContext=null;
+function notebookLessons(){return [...all(),...STARTER_LESSONS].filter((l,i,a)=>a.findIndex(x=>x.id===l.id)===i)}
+function completedSheets(){return notebookLessons().flatMap(l=>readChapters(l).map(i=>({lesson:l,index:i})))}
+function sheetKey(l,i){return l.id+":"+i}
+function sheetTerms(l,i){
+ const body=l.body.split(/\n\s*\n/)[i]||"",hay=normalize(body);
+ const candidates=glossary().filter(t=>t.lesson===l.id||t.subject===l.subject);
+ return candidates.filter(t=>[t.term,...t.aliases].some(v=>{const n=normalize(v);return n.length>=3&&hay.includes(n)})).sort((a,b)=>(a.lesson===l.id?0:1)-(b.lesson===l.id?0:1)||b.term.length-a.term.length).slice(0,5)
+}
+function sentenceList(p,locale){try{if(typeof Intl.Segmenter==="function")return [...new Intl.Segmenter(locale,{granularity:"sentence"}).segment(p)].map(x=>x.segment.trim()).filter(Boolean)}catch{}return p.split(/(?<=[.!?])\s+(?=[A-ZÀ-ÖØ-Þ])/u).map(x=>x.trim()).filter(Boolean)}
+function sheetContent(l,i){
+ const text=l.body.split(/\n\s*\n/)[i]||"",paras=text.split(/\n+/).filter(Boolean),first=sentenceList(paras[0]||"",l.locale),second=sentenceList(paras.slice(1).join(" "),l.locale);
+ const overview=first.slice(0,2).join(" "),rest=[...first.slice(2),...second];
+ // Prefer the concrete worked example in the chapter, without leaking any unread chapter.
+ const example=rest.findIndex(s=>/(?:\d.*[=≈%×÷]|for example|suppose|example:|imagine|per esempio|supponiamo|esempio:|par exemple|supposons|exemple :)/i.test(s));
+ const evidence=example>=0?rest.slice(example,example+2).join(" "):"";
+ const reasoning=rest.filter((s,j)=>example<0||j<example||j>example+1).slice(0,4);
+ const caseText=l.week===1&&l.id.startsWith("v6-")?SHEET_CASES[l.subject]?.[i]?.[l.locale==="it"?1:l.locale==="fr"?2:0]:"";
+ return {overview:overview||text,reasoning,evidence,caseText,terms:sheetTerms(l,i)}
+}
+function sheetVisual(l,i){
+ if(l.week!==1||!l.id.startsWith("v6-"))return "";
+ const lang=l.locale==="it"?1:l.locale==="fr"?2:0,choose=arr=>arr[lang];
+ const boxes={
+ "philosophy:1":[["Claim: immediate knowledge","Tesi: sapere immediato","Thèse : savoir immédiat"],["Language uses universals","Il linguaggio usa universali","Le langage utilise des universaux"],["Internal limitation","Limite interno","Limite interne"],["Knowledge is mediated","Il sapere è mediato","Le savoir est médiatisé"]],
+ "philosophy:2":[["Demand recognition","Esigere riconoscimento","Exiger la reconnaissance"],["Deny the other's independence","Negare l'indipendenza altrui","Nier l'indépendance d'autrui"],["Recognition becomes unreliable","Riconoscimento inaffidabile","Reconnaissance peu fiable"]],
+ "philosophy:3":[["Abstract right · contract","Diritto astratto · contratto","Droit abstrait · contrat"],["Morality · intention","Moralità · intenzione","Moralité · intention"],["Ethical life · institutions","Eticità · istituzioni","Vie éthique · institutions"]],
+ "history:0":[["Commercial · exchange","Commerciale · scambio","Commercial · échange"],["Agrarian · land and leases","Agrario · terra e affitti","Agraire · terres et baux"],["Industrial · machinery","Industriale · macchine","Industriel · machines"]],
+ "history:1":[["State grants privileges","Stato concede privilegi","État accorde des privilèges"],["Trade and colonial labour","Commercio e lavoro coloniale","Commerce et travail colonial"],["Profit and taxation","Profitti e imposte","Profits et fiscalité"]],
+ "history:2":[["1602 · VOC","1602 · VOC","1602 · VOC"],["1609 · Bank of Amsterdam","1609 · Banca di Amsterdam","1609 · Banque d'Amsterdam"],["1694 · Bank of England","1694 · Banca d'Inghilterra","1694 · Banque d'Angleterre"],["1720 · South Sea Bubble","1720 · Bolla dei Mari del Sud","1720 · Bulle des mers du Sud"]],
+ "art:4":[["Observe · formal features","Osserva · elementi formali","Observer · traits formels"],["Interpret · visual effect","Interpreta · effetto visivo","Interpréter · effet visuel"],["Context · historical evidence","Contesto · fonti storiche","Contexte · preuves historiques"]],
+ "math:0":[["48 × 52","48 × 52","48 × 52"],["(50 − 2)(50 + 2)","(50 − 2)(50 + 2)","(50 − 2)(50 + 2)"],["50² − 2² = 2496","50² − 2² = 2496","50² − 2² = 2496"]],
+ "math:2":[["100 × 0.8 = 80","100 × 0,8 = 80","100 × 0,8 = 80"],["80 × 1.25 = 100","80 × 1,25 = 100","80 × 1,25 = 100"],["−20% requires +25%","−20% richiede +25%","−20 % exige +25 %"]],
+ "statistics:2":[["2, 4, 6, 8 → mean 5","2, 4, 6, 8 → media 5","2, 4, 6, 8 → moyenne 5"],["9 + 1 + 1 + 9 = 20","9 + 1 + 1 + 9 = 20","9 + 1 + 1 + 9 = 20"],["Population: 20/4 = 5","Popolazione: 20/4 = 5","Population : 20/4 = 5"],["SD = √5 ≈ 2.24","SD = √5 ≈ 2,24","Écart-type = √5 ≈ 2,24"]],
+ "quantum:1":[["Potential energy mgh","Energia potenziale mgh","Énergie potentielle mgh"],["Fall without drag","Caduta senza resistenza","Chute sans traînée"],["Kinetic energy ½mv²","Energia cinetica ½mv²","Énergie cinétique ½mv²"]],
+ "finance:2":[["Today: price ≈ 98.14","Oggi: prezzo ≈ 98,14","Aujourd'hui : prix ≈ 98,14"],["Year 1: coupon 4","Anno 1: cedola 4","Année 1 : coupon 4"],["Year 2: 104","Anno 2: 104","Année 2 : 104"]]
+ };
+ const rows=boxes[l.subject+":"+i];if(!rows)return "";
+ const title=choose(["Concept map / worked steps","Mappa concettuale / passaggi","Carte conceptuelle / étapes"]);
+ // Parallel categories are not a causal chain; omit arrows for the classification diagram.
+ const parallel=l.subject==="history"&&i===0||l.subject==="philosophy"&&i===3;
+ const h=rows.length*48+16;
+ return '<figure class="learning-figure sheet-diagram"><svg viewBox="0 0 360 '+h+'" role="img" aria-label="'+esc(title)+'" xmlns="http://www.w3.org/2000/svg">'+rows.map((row,j)=>{const y=8+j*48;return '<rect x="12" y="'+y+'" width="336" height="34" rx="4" fill="'+(j===rows.length-1?"#e8eee6":"#f4eadc")+'" stroke="#b6a48e"/><text x="180" y="'+(y+21)+'" text-anchor="middle" font-size="12" fill="#27231d">'+esc(choose(row))+'</text>'+(!parallel&&j<rows.length-1?'<path d="M180 '+(y+34)+'v12m-4 -5 4 5 4 -5" fill="none" stroke="#8e5039"/>':"")}).join("")+'</svg><figcaption>'+esc(title)+'</figcaption></figure>'
+}
+function library(){const count=completedSheets().length,notes=state.annotations.length+notebookLessons().filter(l=>String(state.notes[l.id]||"").trim()).length;main.innerHTML='<p class="kicker">Your personal notebook</p><h1>Library</h1><p class="muted">'+count+' completed chapter sheets · '+notes+' notes</p><div class="notebook-tabs" role="group" aria-label="Notebook section">'+btn("Study sheets","notebook-tab","sheets",notebookTab==="sheets"?"active":"secondary")+btn("Personal notes","notebook-tab","notes",notebookTab==="notes"?"active":"secondary")+'</div><label class="sr" for="search">Search notebook</label><input id="search" type="search" placeholder="Search your notebook…" value="'+esc(notebookQuery)+'"><div id="library-results"></div>';libraryResults(notebookQuery)}
+function libraryResults(query){
+ notebookQuery=query;const el=$("#library-results");if(!el)return;const q=normalize(query),sheets=completedSheets(),notes=state.annotations.filter(n=>findLesson(n.lesson)),lessonNotes=notebookLessons().filter(l=>String(state.notes[l.id]||"").trim());
+ const match=(...v)=>!q||normalize(v.join(" ")).includes(q);
+ const subFilter=l=>!notebookSubject||l.subject===notebookSubject;
+ const groups=SUBJECTS.map(s=>({s,count:notebookTab==="sheets"?sheets.filter(x=>x.lesson.subject===s.id).length:notes.filter(n=>findLesson(n.lesson).subject===s.id).length+lessonNotes.filter(l=>l.subject===s.id).length})).filter(x=>x.count>0);
+ let html='<div class="notebook-filters">'+btn("All subjects","notebook-subject","",notebookSubject?"secondary":"active")+groups.map(({s,count})=>btn(s.name+" · "+count,"notebook-subject",s.id,notebookSubject===s.id?"active":"secondary")).join("")+'</div>';
+ if(notebookTab==="sheets"){
+ const rows=sheets.filter(({lesson:l,index:i})=>subFilter(l)&&match(localized(l).title,localized(l).chapters[i],localized(l).body.split(/\n\s*\n/)[i],subject(l.subject).name));
+ html+=rows.length?SUBJECTS.map(s=>{const items=rows.filter(x=>x.lesson.subject===s.id);return items.length?'<section class="section notebook-group"'+colorStyle(s.id)+'><h2>'+esc(s.name)+'</h2>'+items.map(({lesson:l,index:i})=>{const a=localized(l);return '<button class="notebook-row" data-action="open-sheet" data-id="'+esc(l.id)+'" data-chapter="'+i+'"><span class="subject-dot"></span><span><span class="kicker">Week '+l.week+' · '+WORDS[a.locale].chapter+' '+(i+1)+'</span><strong>'+esc(a.chapters[i])+'</strong><span class="muted">'+esc(a.title)+'</span></span><span class="end">→</span></button>'}).join("")+'</section>':""}).join(""):'<p class="notebook-empty">'+esc(q?"No matching study sheets.":NB_LANG[state.language].empty)+'</p>'
+ }else{
+ const entries=notes.filter(n=>{const l=findLesson(n.lesson);return subFilter(l)&&match(n.quote,n.text,localized(l).title,localized(l).chapters[n.chapter],subject(l.subject).name)}).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+ const general=lessonNotes.filter(l=>subFilter(l)&&match(state.notes[l.id],localized(l).title,subject(l.subject).name));
+ html+=entries.map(n=>{const l=findLesson(n.lesson),a=localized(l);return '<article class="notebook-note"'+colorStyle(l.subject)+'><p class="kicker">'+esc(subject(l.subject).name)+' · '+WORDS[a.locale].chapter+' '+(n.chapter+1)+'</p><h3>'+esc(a.chapters[n.chapter]||a.title)+'</h3><blockquote>'+esc(n.quote)+'</blockquote><p class="note-text">'+esc(n.text)+'</p><p class="muted">'+esc(fmtDate(n.date))+' · '+esc(a.title)+'</p><div class="smallbtns">'+btn("Open passage","note-source",n.id,"secondary")+btn("Edit","note-edit",n.id,"secondary")+btn("Delete","note-delete",n.id,"back")+'</div></article>'}).join("");
+ html+=general.map(l=>'<article class="notebook-note"'+colorStyle(l.subject)+'><p class="kicker">'+esc(subject(l.subject).name)+' · Lesson notes</p><h3>'+esc(localized(l).title)+'</h3><p class="note-text">'+esc(state.notes[l.id])+'</p>'+btn("Open / edit lesson notes","lesson",l.id,"secondary")+'</article>').join("");
+ if(!entries.length&&!general.length)html+='<p class="notebook-empty">'+(q?"No matching notes.":"No notes yet. Tap a word or select a phrase in a reading to add one.")+'</p>'
+ }el.innerHTML=html
+}
+function showSheet(id,i){
+ const base=findLesson(id);if(!base||!readChapters(base).includes(i))return navigate("library");
+ const l=localized(base),w=NB_LANG[l.locale],s=sheetContent(l,i),fig=localizedFigures(l,i);
+ main.innerHTML='<article class="article study-sheet" lang="'+l.locale+'"'+colorStyle(l.subject)+'>'+btn("← Library","notebook-back","","back")+'<p class="kicker">'+esc(subject(l.subject).name)+' · Week '+l.week+' · '+WORDS[l.locale].chapter+' '+(i+1)+'</p><h1>'+esc(l.chapters[i])+'</h1><p class="muted">'+esc(l.title)+' · '+esc(w.derived)+'</p>'+(l.fallback?'<p class="language-fallback">This chapter is currently available in English.</p>':'')+'<section class="sheet-section"><h2>'+esc(w.overview)+'</h2><p>'+esc(s.overview)+'</p></section>'+(s.reasoning.length?'<section class="sheet-section"><h2>'+esc(w.details)+'</h2><ul>'+s.reasoning.map(v=>'<li>'+esc(v)+'</li>').join("")+'</ul></section>':"")+sheetVisual(l,i)+fig+(s.caseText||s.evidence?'<section class="sheet-section sheet-example"><h2>'+esc(s.caseText?w.case:w.evidence)+'</h2><p>'+esc(s.caseText||s.evidence)+'</p></section>':"")+(s.terms.length?'<section class="sheet-section"><h2>'+esc(w.terms)+'</h2>'+s.terms.map(t=>'<div class="sheet-term"><strong>'+esc(t.term)+'</strong><p>'+esc(t.definition)+'</p></div>').join("")+'</section>':"")+'<section class="sheet-section"><h2>'+esc(w.recall)+'</h2><p>'+esc(w.recallText)+'</p></section><button class="primary" data-action="chapter" data-id="'+esc(id)+'" data-chapter="'+i+'">'+esc(w.source)+'</button></article>'
+}
+function readingHTML(text,l){
+ const allTerms=glossary(),terms=[...allTerms.filter(t=>t.lesson===l.id),...allTerms.filter(t=>t.lesson!==l.id&&t.subject===l.subject),...allTerms.filter(t=>t.subject!==l.subject)],map=new Map();
+ for(const t of terms)for(const term of [t.term,...t.aliases])if(term.length>1&&!map.has(term.toLowerCase()))map.set(term.toLowerCase(),t.id);
+ const keys=[...map.keys()].sort((a,b)=>b.length-a.length);
+ const escaped=keys.map(k=>k.replace(/[.*+?^$\x7b\x7d()|[\]\\]/g,"\\$&")).join("|");
+ const regex=new RegExp((escaped?"(?<![\\p{L}\\p{N}])(?:"+escaped+")(?![\\p{L}\\p{N}])|":"")+"[\\p{L}\\p{N}]+(?:[’'–-][\\p{L}\\p{N}]+)*","giu");
+ return text.split(/\n+/).map((p,pi)=>{let out="",last=0;regex.lastIndex=0;for(const m of p.matchAll(regex)){const word=m[0],id=map.get(word.toLowerCase()),anchor="word-"+pi+"-"+m.index;out+=esc(p.slice(last,m.index))+'<span id="'+anchor+'" class="'+(id?"term-link ":"")+'annotatable" data-action="annotate-word" data-quote="'+esc(word)+'" data-anchor="'+anchor+'"'+(id?' data-term="'+esc(id)+'" role="button" tabindex="0"':"")+'>'+esc(word)+'</span>';last=m.index+word.length}return '<p>'+out+esc(p.slice(last))+'</p>'}).join("")
+}
+function captureSelection(){if(route.page!=="lesson"||!route.step.startsWith("chapter-"))return;const s=window.getSelection?.(),reading=$(".reading");if(!s||s.isCollapsed||!reading||!reading.contains(s.anchorNode)||!reading.contains(s.focusNode))return;const quote=s.toString().trim().slice(0,1000);if(!quote)return;const node=s.anchorNode?.parentElement?.closest?.(".annotatable");selectionContext={lesson:route.id,chapter:Number(route.step.slice(8)),quote,anchor:node?.dataset.anchor||"",locale:localized(findLesson(route.id)).locale}}
+function annotationDialog(ctx,existing=null){
+ const l=findLesson(ctx.lesson),dialog=$("#annotation-dialog"),body=$("#annotation-content");if(!l||!dialog||!body)return;
+ annotationContext={...ctx,existing:existing?.id||null};const w=NB_LANG[localized(l).locale];
+ body.innerHTML='<p class="kicker">'+esc(subject(l.subject).name)+' · '+WORDS[localized(l).locale].chapter+' '+(ctx.chapter+1)+'</p><blockquote>'+esc(ctx.quote)+'</blockquote>'+(existing?"":btn(w.lookup,"annotation-lookup",ctx.term||"","secondary"))+'<form id="annotation-form"><label for="annotation-text">'+esc(w.note)+'</label><textarea id="annotation-text" required maxlength="20000" placeholder="…">'+esc(existing?.text||"")+'</textarea><button type="submit" class="primary">'+esc(w.save)+'</button></form>';
+ if(!dialog.open)dialog.showModal();
+}
+function closeAnnotation(){const d=$("#annotation-dialog");if(d?.open)d.close();annotationContext=null}
+function openWord(b){if(route.page!=="lesson"||!route.step.startsWith("chapter-"))return;const sel=window.getSelection?.();if(sel&&!sel.isCollapsed&&sel.toString().trim()){captureSelection();return}const l=findLesson(route.id);annotationDialog({lesson:l.id,chapter:Number(route.step.slice(8)),quote:b.dataset.quote,anchor:b.dataset.anchor,term:b.dataset.term,locale:localized(l).locale})}
+function openSelection(){captureSelection();const ctx=selectionContext;if(!ctx||ctx.lesson!==route.id||ctx.chapter!==Number(route.step.slice(8))){const el=$("#selection-hint");if(el)el.textContent=NB_LANG[localized(findLesson(route.id)).locale].select;return}annotationDialog(ctx);selectionContext=null}
+function saveAnnotation(text){const c=annotationContext;if(!c||!String(text).trim())return false;const n={id:c.existing||"note-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,9),lesson:c.lesson,chapter:c.chapter,quote:c.quote,text:String(text).trim().slice(0,20000),date:new Date().toISOString(),locale:c.locale,anchor:c.anchor||""};state.annotations=[n,...state.annotations.filter(x=>x.id!==n.id)];save();closeAnnotation();if(route.page==="library")library();else{const el=$("#selection-hint");if(el)el.textContent="✓ Saved to your notebook."}return true}
+function noteSource(n){navigate("lesson",n.lesson,"chapter-"+n.chapter);const l=findLesson(n.lesson);if(l&&localized(l).locale===n.locale&&n.anchor){const el=document.getElementById?.(n.anchor);if(el){el.classList.add("note-highlight");el.scrollIntoView?.({block:"center"})}}}
+function notebookAction(action,id,b){
+ if(action==="agenda-task"){navigate("lesson",id,b.dataset.step);return true}
+ if(action==="practice-done"){const l=findLesson(id);if(l&&readingComplete(l)){updateRecord(id,{practiceDone:true});navigate("lesson",id,"test")}return true}
+ if(action==="notebook-tab"){notebookTab=id==="notes"?"notes":"sheets";notebookSubject="";library();return true}
+ if(action==="notebook-subject"){notebookSubject=id||"";libraryResults(notebookQuery);return true}
+ if(action==="notebook-back"){navigate("library");return true}
+ if(action==="open-sheet"){navigate("library",id,"sheet-"+Number(b.dataset.chapter));return true}
+ if(action==="annotate-word"){openWord(b);return true}
+ if(action==="annotate-selection"){openSelection();return true}
+ if(action==="annotation-close"){closeAnnotation();return true}
+ if(action==="annotation-lookup"){const c=annotationContext;if(c){closeAnnotation();if(c.term)showDefinition(c.term);else{dictReturn={page:"lesson",id:c.lesson,step:"chapter-"+c.chapter};dictQuery=c.quote;rememberSearch(c.quote);navigate("dictionary")}}return true}
+ if(action.startsWith("note-")){const n=state.annotations.find(x=>x.id===id);if(!n)return true;if(action==="note-source")noteSource(n);if(action==="note-edit")annotationDialog(n,n);if(action==="note-delete"&&window.confirm("Delete this note?")){state.annotations=state.annotations.filter(x=>x.id!==id);save();library()}return true}
+ return false
+}
